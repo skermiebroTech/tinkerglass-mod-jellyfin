@@ -1,0 +1,130 @@
+{
+  "$schema": "https://tinkerglass.org/contract/mod.schema.json",
+  "schema": 3,
+  "platforms": {
+    "zv902": "1.0.1600"
+  },
+  "sdk": "^1.1.0",
+  "id": "skermiebrotech_jellyfin",
+  "name": "Jellyfin",
+  "version": "0.1.0",
+  "summary": "Watch films and series from a Jellyfin server on the goggles (in development).",
+  "description": "A Jellyfin client for the goggles, in development. The Jellyfin entry in the tinkerglass menu opens the library: the items that you did not finish, your libraries with their folders, and the Speaker page, which switches Bluetooth on, searches for headphones or a speaker and pairs with them. A film plays on the goggles' screen with the sound on the chosen speaker; the buttons pause it, move the position and stop it, and a bar shows the position. The library and the bar use the colours and shapes of the active theme. Sign in with Quick Connect: the mod's page shows a code that you enter in another Jellyfin client. The mod uses plain HTTP on the local network, with no encryption. Switch Network on (Join) first; the mod does not start the link.",
+  "authors": [
+    {
+      "name": "Skermiebro Tech Tips",
+      "github": "https://github.com/skermiebroTech"
+    }
+  ],
+  "license": "AGPL-3.0-or-later",
+  "maturity": "alpha",
+  "default": false,
+  "requires": {
+    "network": "^0.3.0"
+  },
+  "capabilities": [
+    "connects to the configured Jellyfin server over plain HTTP on the Network mod's link",
+    "keeps a device ID, the Jellyfin access token and the chosen speaker in its data folder, in plain text",
+    "shows video on the goggles' video plane with the hardware decoder and hides the UI while it plays",
+    "starts the firmware's Bluetooth programs (the radio link, a message bus and the BlueZ daemon), which run until the goggles restart",
+    "searches for Bluetooth devices and pairs with the one you choose",
+    "sends the sound to the chosen Bluetooth speaker as an A2DP stream, with the firmware's AAC decoder and SBC encoder",
+    "reads the buttons while its library or a film is on the screen"
+  ],
+  "build": {
+    "bins": {
+      "jellyfin_player": {
+        "src": [
+          "src/*.c",
+          "src/vid/*.c",
+          "src/dev/*.c"
+        ],
+        "libs": [
+          "dl"
+        ],
+        "use": [
+          "ui"
+        ]
+      }
+    }
+  },
+  "menu": [
+    {
+      "label": "Jellyfin",
+      "subtitle": "Films and series from your server",
+      "run": "jellyfin_player",
+      "args": [
+        "--browse"
+      ],
+      "priority": 300,
+      "kind": "app",
+      "page_label": "Open the library"
+    },
+    {
+      "label": "Jellyfin sign-in",
+      "subtitle": "Shows a Quick Connect code on the mod's page",
+      "run": "jellyfin_player",
+      "args": [
+        "--sign-in"
+      ],
+      "priority": 301,
+      "kind": "action",
+      "page_label": "Sign in"
+    },
+    {
+      "label": "Jellyfin sign-out",
+      "subtitle": "Removes the saved sign-in",
+      "run": "jellyfin_player",
+      "args": [
+        "--sign-out"
+      ],
+      "priority": 302,
+      "kind": "action",
+      "page_label": "Sign out"
+    },
+    {
+      "label": "Jellyfin connection test",
+      "subtitle": "Test the connection to the server",
+      "run": "jellyfin_player",
+      "args": [
+        "--probe"
+      ],
+      "priority": 303,
+      "kind": "action",
+      "page_label": "Test connection"
+    }
+  ],
+  "config": {
+    "server": {
+      "type": "string",
+      "label": "Server address",
+      "default": "",
+      "help": "The Jellyfin server on your network, for example 192.168.1.10:8096. Only http:// works; port 8096 is used when you give none."
+    },
+    "speaker": {
+      "type": "string",
+      "label": "Bluetooth speaker",
+      "default": "",
+      "help": "The Bluetooth address of paired headphones or a speaker, for example 00:11:22:33:44:55. The Speaker page of the library on the goggles pairs and chooses one, and its choice comes first. Empty and none chosen: no sound."
+    }
+  },
+  "home": {
+    "order": 400,
+    "glyph": "display",
+    "idle": "Not tested",
+    "hint": "Open Jellyfin in the tinkerglass menu",
+    "logs": [
+      {
+        "label": "Jellyfin",
+        "file": "jellyfin.log"
+      }
+    ]
+  },
+  "page": {
+    "status": true
+  },
+  "links": {
+    "source": "https://github.com/skermiebroTech/tinkerglass-mod-jellyfin",
+    "issues": "https://github.com/skermiebroTech/tinkerglass-mod-jellyfin/issues"
+  }
+}
