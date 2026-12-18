@@ -57,6 +57,12 @@ void aout_state(aout *a, int playing, const char *title) {
     fflush(a->f);
 }
 
+int aout_volume(aout *a, int percent) {
+    static int last = -1;
+    if (percent != last) fprintf(a->f, "volume %d\n", last = percent);
+    return getenv("AOUT_OWN_VOLUME") != NULL;
+}
+
 int aout_key(aout *a) {
     int at, key, used;
     if (!a->keys || sscanf(a->keys, "%d:%d%n", &at, &key, &used) != 2 || ms() - a->t0 < at) return 0;

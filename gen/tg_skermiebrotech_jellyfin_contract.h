@@ -40,5 +40,8 @@
 #define TG_JELLYFIN_BT_BUS_SOCKET "/dev/socket/dbus"
 #define TG_JELLYFIN_BT_BUS_SOCKET_ENV "ANDROID_SOCKET_dbus"
 #define TG_JELLYFIN_BT_BUS_CONFIG_FILE "dbus.conf"
+#define TG_JELLYFIN_BT_INPUT_DIR "/dev/input"
+#define TG_JELLYFIN_BT_INPUT_SYS "/sys/class/input"
+#define TG_JELLYFIN_BT_DAEMON_OFF "avrcp"
 
 #endif /* TG_SKERMIEBROTECH_JELLYFIN_CONTRACT_H */

@@ -75,8 +75,9 @@ void audio_restart(audio *a) { a->synced = 0; }
 void audio_set_volume(audio *a, int percent) {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
-    /* the square: equal steps then sound like equal steps */
-    a->gain = percent * percent * 256 / 10000;
+    /* a speaker with a volume of its own gets the number, and the samples stay whole; else the
+     * square: equal steps then sound like equal steps */
+    a->gain = aout_volume(a->out, percent) ? 256 : percent * percent * 256 / 10000;
 }
 
 static uint64_t frames_us(const audio *a, uint64_t frames) { return frames * 1000000u / (uint64_t)a->info.rate; }

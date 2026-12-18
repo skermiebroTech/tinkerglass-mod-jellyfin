@@ -101,16 +101,26 @@ caller's thread shows the pictures. A third thread plays the sound:
   AirPods Pro suspend a stream that is silent for 3 s.
 - When the speaker does not answer, or the link goes during a film, the pictures play on
   without sound.
-- The volume is a gain on the decoded samples, before the SBC encoder (the square of the
-  percentage, so that equal steps sound equal). The speaker's own volume stays as it is.
-- The media buttons: after the stream is set up, the player opens a third L2CAP channel to the
-  speaker (AVCTP, PSM 0x17) and is the AVRCP target on it (`src/avrcp.c`): it accepts the
-  pass-through commands play, pause, stop, forward and backward, tells the play state to a
-  speaker that asks for it (capabilities, play status, the "playback status changed" event),
-  and gives the title. AirPods Pro did not open this channel by themselves in 10 s of sound,
-  and the firmware's daemon, which listens on that PSM, did not either. "Play" while the film
-  plays is a pause, for a speaker that does not follow the state; "pause" in a pause does
-  nothing, because headphones send it when they come off the ear. Without the channel the
+- The media buttons: before the stream is set up, the player opens an L2CAP channel to the
+  speaker (AVCTP, PSM 0x17) and is the AVRCP target on it (`src/avrcp.c`). It accepts the
+  pass-through commands play, pause, stop, forward, backward, volume up and volume down, tells
+  the play state to a speaker that asks for it (capabilities, play status, the "playback status
+  changed" event), and gives the title. "Play" while the film plays is a pause, for a speaker
+  that does not follow the state; "pause" in a pause does nothing, because headphones send it
+  when they come off the ear.
+- The volume: the player asks the speaker to report its volume (the "volume changed" event of
+  AVRCP absolute volume). A speaker that answers sets the loudness itself: the player sends it
+  the volume (`SetAbsoluteVolume`) and leaves the samples whole, and a change on the speaker
+  comes back and shows in the bar. For a speaker that refuses, the volume is a gain on the
+  decoded samples, before the SBC encoder (the square of the percentage, so that equal steps
+  sound equal).
+- A speaker has one such channel, and the first one counts. The firmware's daemon listens on
+  that PSM too: AirPods Pro opened the channel to it some time after the stream started, the
+  daemon accepted the buttons and made key events of them (an input device with the bus type
+  Bluetooth), and the player's later connection was refused. So the mod starts the daemon
+  without its AVRCP part (`bt_daemon_off`), and the player connects first. When a daemon that
+  runs already has the channel all the same, the player reads its key events; each button is
+  then play or pause, and the speaker's own volume does not work. Without any of this the
   sound plays as before.
 
 The Speaker page of the library starts the radio and the Bluetooth daemon and pairs (see
@@ -177,7 +187,13 @@ what does not run yet (values in `contract.json`, `bt_*`):
 3. `dbus-daemon` as a system bus on `/dev/socket/dbus`. The mod binds the socket and gives it
    to the daemon in `ANDROID_SOCKET_dbus`, as Android's init does for a service; the daemon's
    configuration is written to the mod's run folder.
-4. `bluetoothd-main -n`, until the adapter is on the bus; then the adapter is switched on.
+4. `bluetoothd-main -n -P avrcp`, until the adapter is on the bus; then the adapter is switched
+   on. The daemon gets `CHARSET=UTF-8`: an option with a value makes GLib convert it, and the
+   firmware has no converter from its default character set, so the daemon ended at once.
+
+Do not stop the daemon by hand while the radio is up: on firmware 01.00.1600 its L2CAP
+listeners stayed in the kernel after the process was gone, the next daemon could not bind
+them ("Address already in use"), and only a restart of the goggles cleared that.
 
 These programs run on after the library closes, until the goggles restart: the player's own
 A2DP link needs the radio, and the daemon keeps the pairing keys (`/data/misc/bluetooth`). The
@@ -238,8 +254,10 @@ without them. The platform's `pnpm test` does not run them.
 | Control bar, pause, seek on the goggles | **run on hardware**, with a stand-in server on the host through `adb reverse` (a 4 minute test pattern, 1920x800, 23.976 pictures a second, no sound): OK paused and the bar showed over the film; two seeks (to 1:11 and to 3:55) continued on the same decoder at the right timecode; 1497 of 1513 picture intervals were 30 to 50 ms; the server got the position at the pause, at each seek and at the end. With the real server and AirPods Pro: pause and play with sound (after the correction in "Seek"), seeks in 5.3 to 5.9 s, the load screen with the film's backdrop, the load icon during a seek, the cover in the bar (snapshots). The sound after a seek was not confirmed by ear |
 | Speaker page on the goggles | **run on hardware** against a Bluetooth stack that was started by hand before: the page showed the paired headphones as the speaker, and a search found a new device. After a restart of the goggles, "Switch Bluetooth on" started the Bluetooth programs and the paired headphones played. Not tested on hardware: pairing from the page, "Forget this device" |
 | Grid view on the goggles | **run on hardware**: the Movies library as a grid with the covers, the marks and the selection (snapshot); a film started from a cell |
-| Volume | **run on hardware** for the bar: three Down presses showed "Volume 85 %" (snapshot). The change of the loudness is in the host tests only; not confirmed by ear |
-| Media buttons of the speaker | **run on hardware** for the channel: AirPods Pro accepted it and sent three messages (capabilities, two event registrations), which the player answered. A button press on the AirPods is not tested yet; the buttons' effect is in the host tests |
+| Volume | **run on hardware** with AirPods Pro: the log says "the volume is set by the speaker"; the user confirmed that Up and Down on the goggles and the volume control of the AirPods change the loudness, and the bar shows the value. The gain for a speaker without a volume of its own is in the host tests, and the user heard it in an earlier build |
+| Media buttons of the speaker | **run on hardware** with AirPods Pro: the stem paused, played and stepped the film (user); the log names each press. Both paths ran: the player's own channel and the daemon's key events |
+| The goggles' menu below the bar | **run on hardware**: before, a button press with the bar on the screen also opened the goggles' own menu over the film (snapshot); with all buttons kept by the lease the user saw the controls work without it |
+| Sound gaps | **run on hardware**: a search through all input devices each 2 s gave a 0.3 s gap each time (traffic record); after the correction a 28 s clip had 1592 packets and no gap over 0.1 s |
 | Trickplay pictures | host tests only: the test film on the real server had no trickplay data, so no picture showed on the goggles |
 | Themes | host tests only: the bar and the library take the colours and shapes of a palette file. Not seen on the goggles with the Themes mod |
 

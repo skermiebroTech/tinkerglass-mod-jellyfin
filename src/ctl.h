@@ -36,6 +36,8 @@ void ctl_init(ctl_state *c, long duration_s, int paused);
 int ctl_key(ctl_state *c, int key, long pos_s, int64_t now_ms, long *seek_s);
 /* Time went by: a collected seek starts, the bar goes. Call it a few times a second. */
 int ctl_tick(ctl_state *c, int64_t now_ms, long *seek_s);
+/* The speaker set the volume. Returns CTL_ bits. */
+int ctl_volume(ctl_state *c, int percent, int64_t now_ms);
 /* 1 while the bar shows the volume in place of the state. */
 int ctl_volume_shown(const ctl_state *c, int64_t now_ms);
 /* The position that the bar shows. */

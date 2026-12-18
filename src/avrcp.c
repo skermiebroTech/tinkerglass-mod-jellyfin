@@ -7,14 +7,16 @@
 #define PID_AVRCP 0x110e
 enum { C_CONTROL = 0, C_STATUS = 1, C_NOTIFY = 3, R_NOT_IMPLEMENTED = 8, R_ACCEPTED = 9, R_REJECTED = 10, R_STABLE = 12, R_CHANGED = 13, R_INTERIM = 15 };
 enum { OP_VENDOR = 0x00, OP_UNIT_INFO = 0x30, OP_SUBUNIT_INFO = 0x31, OP_PASS_THROUGH = 0x7c };
-enum { PDU_CAPABILITIES = 0x10, PDU_ATTRIBUTES = 0x20, PDU_PLAY_STATUS = 0x30, PDU_NOTIFY = 0x31 };
-enum { EVENT_STATUS = 1, EVENT_TRACK = 2 };
+enum { PDU_CAPABILITIES = 0x10, PDU_ATTRIBUTES = 0x20, PDU_PLAY_STATUS = 0x30, PDU_NOTIFY = 0x31, PDU_SET_VOLUME = 0x50 };
+enum { EVENT_STATUS = 1, EVENT_TRACK = 2, EVENT_VOLUME = 13 };
 #define PANEL 0x48
 static const uint8_t SIG[3] = { 0x00, 0x19, 0x58 };
 
 void avrcp_init(avrcp *t) {
     memset(t, 0, sizeof *t);
     t->waits = -1;
+    t->percent = t->want = t->send = t->stale = -1;
+    t->ask = 1;
 }
 
 static int button(int op) {
@@ -24,13 +26,15 @@ static int button(int op) {
     case 0x45: return AVRCP_KEY_STOP;
     case 0x4b: case 0x49: return AVRCP_KEY_NEXT;    /* forward, fast forward */
     case 0x4c: case 0x48: return AVRCP_KEY_PREV;    /* backward, rewind */
+    case 0x41: return AVRCP_KEY_VOLUME_UP;
+    case 0x42: return AVRCP_KEY_VOLUME_DOWN;
     default: return AVRCP_KEY_NONE;
     }
 }
 
 /* The head of an answer to a vendor dependent command; the parameters follow at out + 13. */
-static size_t vendor(uint8_t *out, int label, int ctype, int pdu, size_t params) {
-    out[0] = (uint8_t)(label << 4 | 2);
+static size_t vendor_any(uint8_t *out, int head, int ctype, int pdu, size_t params) {
+    out[0] = (uint8_t)head;
     out[1] = PID_AVRCP >> 8;
     out[2] = PID_AVRCP & 255;
     out[3] = (uint8_t)ctype;
@@ -44,10 +48,74 @@ static size_t vendor(uint8_t *out, int label, int ctype, int pdu, size_t params)
     return 13 + params;
 }
 
+static size_t vendor(uint8_t *out, int label, int ctype, int pdu, size_t params) { return vendor_any(out, label << 4 | 2, ctype, pdu, params); }
+
+/* The speaker's answer to a command of this side: its volume. */
+static void response(avrcp *t, const uint8_t *in, size_t len, int *key) {
+    if (len < 14 || in[5] != OP_VENDOR || memcmp(in + 6, SIG, 3) || in[9] != PDU_NOTIFY) return;
+    int ctype = in[3] & 15;
+    if (ctype == R_REJECTED || ctype == R_NOT_IMPLEMENTED) {
+        t->remote = -1;
+        return;
+    }
+    if (len < 15 || in[13] != EVENT_VOLUME || (ctype != R_INTERIM && ctype != R_CHANGED)) return;
+    int percent = ((in[14] & 0x7f) * 100 + 63) / 127;
+    t->remote = 1;
+    if (ctype == R_INTERIM) {
+        /* the start: the speaker takes the volume of this side */
+        if (t->want >= 0 && t->want != percent) t->send = t->want;
+        t->percent = t->want >= 0 ? t->want : percent;
+        return;
+    }
+    t->ask = 1;         /* one request gives one message */
+    if (percent != t->percent) {
+        *key = AVRCP_KEY_VOLUME + percent;
+        t->stale = t->want;
+    }
+    t->percent = t->want = percent;
+    t->send = -1;
+}
+
+int avrcp_volume(avrcp *t, int percent) {
+    /* the caller takes the speaker's value a moment later: its old value must not go back */
+    if (t->stale >= 0) {
+        if (percent == t->stale) return t->remote == 1;
+        t->stale = -1;
+    }
+    t->want = percent;
+    if (t->remote == 1 && percent != t->percent) {
+        t->send = percent;
+        t->percent = percent;
+    }
+    return t->remote == 1;
+}
+
+size_t avrcp_next(avrcp *t, uint8_t *out, size_t cap) {
+    if (cap < 18) return 0;
+    if (t->ask) {
+        t->ask = 0;
+        t->label = (t->label + 1) & 15;
+        out[13] = EVENT_VOLUME;
+        memset(out + 14, 0, 4);
+        return vendor_any(out, t->label << 4, C_NOTIFY, PDU_NOTIFY, 5);
+    }
+    if (t->send >= 0 && t->remote == 1) {
+        out[13] = (uint8_t)(t->send * 127 / 100);
+        t->send = -1;
+        t->label = (t->label + 1) & 15;
+        return vendor_any(out, t->label << 4, C_CONTROL, PDU_SET_VOLUME, 1);
+    }
+    return 0;
+}
+
 size_t avrcp_answer(avrcp *t, const uint8_t *in, size_t len, uint8_t *out, size_t cap, int *key) {
     *key = AVRCP_KEY_NONE;
-    /* single packets and commands only: this side sends no command that gets a response */
-    if (len < 3 || cap < 13 + 16 + sizeof t->title || (in[0] & 0x0c) || (in[0] & 2)) return 0;
+    /* single packets only */
+    if (len < 3 || cap < 13 + 16 + sizeof t->title || (in[0] & 0x0c)) return 0;
+    if (in[0] & 2) {
+        response(t, in, len, key);
+        return 0;
+    }
     int label = in[0] >> 4;
     t->commands++;
     if ((in[1] << 8 | in[2]) != PID_AVRCP) {

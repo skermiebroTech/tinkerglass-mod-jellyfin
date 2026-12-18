@@ -353,6 +353,8 @@ static int cmd_avrcp(int argc, char **argv) {
         int key = 0;
         size_t n = !strcmp(argv[i], "playing") ? avrcp_status(&t, AVRCP_PLAYING, out, sizeof out)
                  : !strcmp(argv[i], "paused") ? avrcp_status(&t, AVRCP_PAUSED, out, sizeof out)
+                 : !strcmp(argv[i], "next") ? avrcp_next(&t, out, sizeof out)
+                 : !strncmp(argv[i], "vol:", 4) ? (size_t)(printf("own=%d ", avrcp_volume(&t, atoi(argv[i] + 4))), 0)
                  : avrcp_answer(&t, in, read_hex(argv[i], in, sizeof in), out, sizeof out, &key);
         for (size_t j = 0; j < n; j++) printf("%02x", out[j]);
         printf("%s key=%d\n", n ? "" : "-", key);

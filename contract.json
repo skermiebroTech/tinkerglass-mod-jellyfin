@@ -39,6 +39,9 @@
     "bt_dbus_lib": "libdbus.so",
     "bt_bus_socket": "/dev/socket/dbus",
     "bt_bus_socket_env": "ANDROID_SOCKET_dbus",
-    "bt_bus_config_file": "dbus.conf"
+    "bt_bus_config_file": "dbus.conf",
+    "bt_input_dir": "/dev/input",
+    "bt_input_sys": "/sys/class/input",
+    "bt_daemon_off": "avrcp"
   }
 }

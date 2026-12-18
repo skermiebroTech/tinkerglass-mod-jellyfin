@@ -29,7 +29,11 @@ static int lock_file(const char *path) {
 /* the line's length is fixed (PC Display's format): core.display never reads a short one */
 static void write_line(int fd, int alpha) {
     char line[64];
-    int n = snprintf(line, sizeof line, "%d alpha=%d keys=", (int)getpid(), alpha);
+    /* all buttons stay with the player while the goggles' UI shows below the bar: without the
+     * list a press for the bar also opened the UI's own menu over the film (seen on hardware) */
+    int n = snprintf(line, sizeof line, "%d alpha=%d keys=%d,%d,%d,%d,%d,%d", (int)getpid(), alpha, TG_KEY_BACK_CODE, TG_KEY_OK_CODE, TG_KEY_UP_CODE,
+                     TG_KEY_DOWN_CODE, TG_KEY_LEFT_CODE, TG_KEY_RIGHT_CODE);
+    if (n > (int)sizeof line - 1) n = (int)sizeof line - 1;
     memset(line + n, ' ', sizeof line - 1 - (size_t)n);
     line[sizeof line - 1] = '\n';
     (void)!pwrite(fd, line, sizeof line, 0);

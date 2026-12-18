@@ -2,11 +2,15 @@
 /* aout.h on the goggles: an A2DP source of its own over two L2CAP channels (signalling, media).
  * The Bluetooth daemon of the firmware (BlueZ 5.37) cannot configure A2DP with current
  * headphones; it is needed only for the pairing, the kernel holds the link. */
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
@@ -14,6 +18,7 @@
 #include "../aout.h"
 #include "../avdtp.h"
 #include "../avrcp.h"
+#include "tg_skermiebrotech_jellyfin_contract.h"
 
 /* <bluetooth/bluetooth.h> and <bluetooth/l2cap.h> of the kernel, which the NDK does not have */
 #define AF_BLUETOOTH 31
@@ -42,6 +47,10 @@ struct aout {
     avrcp rc;
     int keys[8], key_r, key_w;
     char no_buttons[48];
+    int volume_from;        /* the last volume that the speaker set, -1: none */
+    int input;              /* the daemon's key device for the speaker's buttons, -1: none */
+    int input_ms;           /* the last search for it */
+    unsigned input_keys;
     int label;
     int seid;
     int delay_tenth_ms;     /* -1: not reported */
@@ -155,7 +164,9 @@ aout *aout_open(const char *address, aout_info *info, char *err, size_t err_cap)
     a->delay_tenth_ms = -1;
     int t0 = now_ms();
     a->ctl = -1;
+    a->volume_from = -1;
     avrcp_init(&a->rc);
+    a->input = -1;
     a->sig = l2connect(bd, AVDTP_PSM, CONNECT_S, NULL);
     a->connect_ms = now_ms() - t0;
     if (a->sig < 0) {
@@ -163,6 +174,12 @@ aout *aout_open(const char *address, aout_info *info, char *err, size_t err_cap)
         else fail(err, err_cap, "no Bluetooth link to the speaker", 1);
         goto bad;
     }
+    /* The channel of the media buttons, before the stream: AirPods Pro open it themselves at
+     * some time after the stream is there, to the firmware's daemon, which listens on that PSM
+     * and makes key events of the buttons (seen on hardware: the player's own connection came
+     * second and got no press). A speaker has one such channel, so the first one counts. */
+    a->ctl = l2connect(bd, AVCTP_PSM, BUTTONS_S, NULL);
+    if (a->ctl < 0) snprintf(a->no_buttons, sizeof a->no_buttons, "%s", strerror(errno));
     if (command(a, AVDTP_DISCOVER, NULL, 0, resp, sizeof resp, &n, ANSWER_MS)) {
         fail(err, err_cap, "the speaker did not list its audio inputs", 0);
         goto bad;
@@ -197,10 +214,6 @@ aout *aout_open(const char *address, aout_info *info, char *err, size_t err_cap)
     struct timeval tv = { .tv_usec = 100000 };
     setsockopt(a->media, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     a->setup_ms = now_ms() - t0;
-    /* The speaker did not open this channel by itself (measured with AirPods Pro: none after 10 s
-     * of sound), and the firmware's daemon does not open it either. */
-    a->ctl = l2connect(bd, AVCTP_PSM, BUTTONS_S, NULL);
-    if (a->ctl < 0) snprintf(a->no_buttons, sizeof a->no_buttons, "%s", strerror(errno));
     info->rate = cfg.rate;
     info->bitpool = cfg.bitpool;
     info->max_packet = omtu;
@@ -208,6 +221,73 @@ aout *aout_open(const char *address, aout_info *info, char *err, size_t err_cap)
 bad:
     aout_close(a);
     return NULL;
+}
+
+/* The second path for the buttons: when the daemon has the speaker's channel, it gives each
+ * button as a key of an input device of its own (bus type Bluetooth). */
+static int input_open(void) {
+    /* The bus type comes from sysfs: to open each input device took 0.3 s on the goggles, and
+     * the sound had a gap each time (measured). */
+    DIR *d = opendir(TG_JELLYFIN_BT_INPUT_SYS);
+    if (!d) return -1;
+    int found = -1;
+    for (struct dirent *e; found < 0 && (e = readdir(d)) != NULL;) {
+        char path[300], bus[8] = "";
+        if (strncmp(e->d_name, "event", 5)) continue;
+        snprintf(path, sizeof path, "%s/%s/device/id/bustype", TG_JELLYFIN_BT_INPUT_SYS, e->d_name);
+        int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        ssize_t got = read(fd, bus, sizeof bus - 1);
+        close(fd);
+        if (got <= 0 || strtol(bus, NULL, 16) != BUS_BLUETOOTH) continue;
+        snprintf(path, sizeof path, "%s/%s", TG_JELLYFIN_BT_INPUT_DIR, e->d_name);
+        found = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    }
+    closedir(d);
+    return found;
+}
+
+static void queue_key(aout *a, int key) {
+    if (key && (a->key_w + 1) % 8 != a->key_r) {
+        a->keys[a->key_w] = key;
+        a->key_w = (a->key_w + 1) % 8;
+    }
+}
+
+static void input_poll(aout *a) {
+    int now = now_ms();
+    /* the device comes when the speaker connects to the daemon, and goes with that connection */
+    if (a->ctl >= 0) return;    /* the player has the speaker's channel itself */
+    if (a->input < 0 && now - a->input_ms >= 2000) {
+        a->input_ms = now;
+        a->input = input_open();
+    }
+    struct input_event ev[8];
+    ssize_t got;
+    while (a->input >= 0 && (got = read(a->input, ev, sizeof ev)) != 0) {
+        if (got < 0) {
+            if (errno == EAGAIN || errno == EINTR) break;
+            close(a->input);
+            a->input = -1;
+            break;
+        }
+        for (size_t i = 0; i < (size_t)got / sizeof ev[0]; i++) {
+            if (ev[i].type != EV_KEY || ev[i].value != 1) continue;
+            int key = 0;
+            switch (ev[i].code) {
+            /* the daemon does not tell the speaker the play state, so the speaker may send
+             * "pause" each time: both are "play", which the player takes as play or pause */
+            case KEY_PLAYCD: case KEY_PAUSECD: case KEY_PLAYPAUSE: case KEY_PLAY: key = AVRCP_KEY_PLAY; break;
+            case KEY_STOPCD: key = AVRCP_KEY_STOP; break;
+            case KEY_NEXTSONG: case KEY_FASTFORWARD: key = AVRCP_KEY_NEXT; break;
+            case KEY_PREVIOUSSONG: case KEY_REWIND: key = AVRCP_KEY_PREV; break;
+            case KEY_VOLUMEUP: key = AVRCP_KEY_VOLUME_UP; break;
+            case KEY_VOLUMEDOWN: key = AVRCP_KEY_VOLUME_DOWN; break;
+            }
+            if (key) a->input_keys++;
+            queue_key(a, key);
+        }
+    }
 }
 
 int aout_poll(aout *a) {
@@ -235,13 +315,18 @@ int aout_poll(aout *a) {
         }
         size_t n = avrcp_answer(&a->rc, r, (size_t)got, out, sizeof out, &key);
         if (n && write(a->ctl, out, n) < 0) continue;
-        if (key && (a->key_w + 1) % 8 != a->key_r) {
-            a->keys[a->key_w] = key;
-            a->key_w = (a->key_w + 1) % 8;
-        }
+        if (key >= AVRCP_KEY_VOLUME) a->volume_from = key - AVRCP_KEY_VOLUME;
+        queue_key(a, key);
     }
+    input_poll(a);
+    uint8_t cmd[32];
+    size_t n;
+    while (a->ctl >= 0 && (n = avrcp_next(&a->rc, cmd, sizeof cmd)) != 0)
+        if (write(a->ctl, cmd, n) < 0) break;
     return a->closed ? -1 : 0;
 }
+
+int aout_volume(aout *a, int percent) { return a->ctl >= 0 && avrcp_volume(&a->rc, percent); }
 
 void aout_state(aout *a, int playing, const char *title) {
     uint8_t out[32];
@@ -289,6 +374,7 @@ void aout_close(aout *a) {
         uint8_t acp = (uint8_t)(a->seid << 2);
         command(a, AVDTP_CLOSE, &acp, 1, NULL, 0, NULL, 500);
     }
+    if (a->input >= 0) close(a->input);
     if (a->ctl >= 0) close(a->ctl);
     if (a->media >= 0) close(a->media);
     if (a->sig >= 0) close(a->sig);
@@ -303,7 +389,10 @@ void aout_describe(const aout *a, char *out, size_t cap) {
         else {
             n += snprintf(out + n, cap - (size_t)n, "; media buttons: %u messages, %u presses, first", a->rc.commands, a->rc.presses);
             for (int i = 0; i < a->rc.asked_n && n > 0 && (size_t)n < cap; i++) n += snprintf(out + n, cap - (size_t)n, " %02x", a->rc.asked[i]);
+            if (n > 0 && (size_t)n < cap) n += snprintf(out + n, cap - (size_t)n, "; the volume is set by %s", a->rc.remote == 1 ? "the speaker" : a->rc.remote ? "the player (the speaker refused)" : "the player (no answer)");
+            if (n > 0 && (size_t)n < cap && a->volume_from >= 0) n += snprintf(out + n, cap - (size_t)n, ", last from the speaker %d %%", a->volume_from);
         }
     }
+    if (n > 0 && (size_t)n < cap && (a->input >= 0 || a->input_keys)) n += snprintf(out + n, cap - (size_t)n, "; %u buttons through the daemon", a->input_keys);
     if (n > 0 && (size_t)n < cap && a->ended[0]) snprintf(out + n, cap - (size_t)n, "; ended: %s", a->ended);
 }

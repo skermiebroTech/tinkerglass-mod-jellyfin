@@ -281,9 +281,11 @@ static volatile sig_atomic_t g_media[8], g_media_r, g_media_w, g_has_bar;
 
 static void on_media_key(void *user, int key) {
     (void)user;
-    static const char *const names[] = { "", "play", "pause", "stop", "next", "previous" };
-    logf_("media button: %s", key > 0 && key < 6 ? names[key] : "?");
+    static const char *const names[] = { "", "play", "pause", "stop", "next", "previous", "volume up", "volume down" };
+    if (key >= AVRCP_KEY_VOLUME) logf_("the speaker set the volume: %d %%", key - AVRCP_KEY_VOLUME);
+    else logf_("media button: %s", key > 0 && key < 8 ? names[key] : "?");
     if (!g_has_bar) {
+        if (key >= AVRCP_KEY_VOLUME) g_volume = key - AVRCP_KEY_VOLUME;
         /* no bar (a stream by its address): play and pause only */
         if (key == AVRCP_KEY_PLAY) g_paused = !g_paused;
         else if (key == AVRCP_KEY_PAUSE || key == AVRCP_KEY_STOP) g_paused = 1;
@@ -295,12 +297,18 @@ static void on_media_key(void *user, int key) {
     g_media_w = next;
 }
 
-static int media_key(void) {
-    static const int keys[] = { [AVRCP_KEY_PLAY] = CTL_KEY_MEDIA_PLAY, [AVRCP_KEY_PAUSE] = CTL_KEY_MEDIA_PAUSE, [AVRCP_KEY_STOP] = CTL_KEY_MEDIA_PAUSE,
+/* The next button of the speaker as a CTL_KEY_; *volume: the volume that it set, or -1. */
+static int media_key(int *volume) {
+    static const int keys[] = { [AVRCP_KEY_VOLUME_UP] = CTL_KEY_UP, [AVRCP_KEY_VOLUME_DOWN] = CTL_KEY_DOWN, [AVRCP_KEY_PLAY] = CTL_KEY_MEDIA_PLAY, [AVRCP_KEY_PAUSE] = CTL_KEY_MEDIA_PAUSE, [AVRCP_KEY_STOP] = CTL_KEY_MEDIA_PAUSE,
                                 [AVRCP_KEY_NEXT] = CTL_KEY_MEDIA_NEXT, [AVRCP_KEY_PREV] = CTL_KEY_MEDIA_PREV };
+    *volume = -1;
     if (g_media_r == g_media_w) return CTL_KEY_NONE;
     int k = g_media[g_media_r];
     g_media_r = (g_media_r + 1) % 8;
+    if (k >= AVRCP_KEY_VOLUME) {
+        *volume = k - AVRCP_KEY_VOLUME;
+        return CTL_KEY_NONE;
+    }
     return k > 0 && k < (int)(sizeof keys / sizeof *keys) ? keys[k] : CTL_KEY_NONE;
 }
 
@@ -499,8 +507,10 @@ static void *bar_main(void *arg) {
             c.key_ms = now;
         }
         int key = k >= 0 && k < (int)(sizeof keys / sizeof *keys) ? keys[k] : CTL_KEY_NONE;
-        if (key == CTL_KEY_NONE) key = media_key();
+        int from_speaker = -1;
+        if (key == CTL_KEY_NONE) key = media_key(&from_speaker);
         int act = ctl_key(&c, key, g_pos_s, now, &seek) | ctl_tick(&c, now, &seek);
+        if (from_speaker >= 0) act |= ctl_volume(&c, from_speaker, now);
         if (act & CTL_STOP) {
             g_stop = 1;
             break;

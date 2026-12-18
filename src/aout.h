@@ -26,6 +26,9 @@ int aout_poll(aout *a);
  * sink is told so. aout_key: the next button that the sink pressed (AVRCP_KEY_ of avrcp.h), 0
  * when there is none. Both from the thread that sends. */
 void aout_state(aout *a, int playing, const char *title);
+/* The volume in percent. 1 when the sink sets the loudness itself, 0 when the samples must
+ * carry it. aout_key gives AVRCP_KEY_VOLUME plus a percentage when the sink changed it. */
+int aout_volume(aout *a, int percent);
 int aout_key(aout *a);
 /* The sink's own delay from a packet to the sound, in ms; -1 when it did not report one. */
 int aout_delay_ms(const aout *a);

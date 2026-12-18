@@ -316,7 +316,12 @@ int bt_start(void (*step)(void *user, const char *what), void *user, char *err, 
     }
     if (!has_adapter()) {
         STEP("Starting the Bluetooth service");
-        char *bluetoothd[] = { "bluetoothd-main", "-n", NULL };
+        /* Without its AVRCP part the daemon does not listen for the speaker's button channel: the
+         * player has that channel then, with the play state and the speaker's own volume. */
+        /* an option with a value makes GLib convert it from the locale's character set, and the
+         * firmware has no converter from its default, ASCII: the daemon ended at once (seen on hardware) */
+        setenv("CHARSET", "UTF-8", 1);
+        char *bluetoothd[] = { "bluetoothd-main", "-n", "-P", TG_JELLYFIN_BT_DAEMON_OFF, NULL };
         if (spawn(bluetoothd, 0) || wait_for(has_adapter, 12)) FAIL("The Bluetooth service did not start");
     }
     STEP("Switching Bluetooth on");

@@ -94,8 +94,10 @@ test("the media buttons: the answers of the AVRCP target", { skip }, async () =>
   // a press gives the button, its release does not; both are accepted
   assert.deepEqual(await rc("00110e00487c4400", "10110e00487cc400", "20110e00487c4600", "30110e00487c4b00", "40110e00487c4c00", "50110e00487c4500"), [
     "02110e09487c4400 key=1", "12110e09487cc400 key=0", "22110e09487c4600 key=2", "32110e09487c4b00 key=4", "42110e09487c4c00 key=5", "52110e09487c4500 key=3"]);
-  // a button that is not known (volume up), a profile that is not here, a response, a fragment
-  assert.deepEqual(await rc("10110e00487c4100", "70111f00", "02110e09487c4400", "04110e00487c4400"), ["12110e08487c4100 key=0", "73111f key=0", "- key=0", "- key=0"]);
+  // a button that is not known (mute), a profile that is not here, a response, a fragment
+  assert.deepEqual(await rc("10110e00487c4300", "70111f00", "02110e09487c4400", "04110e00487c4400"), ["12110e08487c4300 key=0", "73111f key=0", "- key=0", "- key=0"]);
+  // the volume buttons of a speaker that has no volume of its own
+  assert.deepEqual(await rc("10110e00487c4100", "20110e00487c4200"), ["12110e09487c4100 key=6", "22110e09487c4200 key=7"]);
   // the speaker asks what the target can tell, and for the play state: at once, and one time when it changes
   assert.deepEqual(await rc("20110e01480000195810000001" + "03", "50110e03480000195831000005" + "0100000000", "playing", "paused", "40110e014800001958300000" + "00"), [
     "22110e0c480000195810000004" + "03020102 key=0",
@@ -111,4 +113,28 @@ test("the media buttons: the answers of the AVRCP target", { skip }, async () =>
   ]);
   // a command that is not here (the volume of the target) is refused; the unit says that it is a panel
   assert.deepEqual(await rc("80110e00480000195850000001" + "40", "90110e01ff30ffffffffff"), ["82110e0a480000195850000001" + "00 key=0", "92110e0cff30074800" + "1958 key=0"]);
+});
+
+test("the speaker's own volume: asked for, set from this side, taken from the speaker", { skip }, async () => {
+  const rc = async (...steps: string[]) => (await drive(["avrcp", "Pilot", ...steps])).split("\n");
+  const notify = (ctype: string, volume: string) => `12110e${ctype}480000195831000002` + "0d" + volume;
+  assert.deepEqual(await rc(
+    "vol:80", "next", "next",               // before the speaker's answer the samples carry the volume; one request goes out
+    notify("0f", "7f"), "next", "next",     // the speaker has a volume, 100 %: it gets the 80 % of this side
+    "vol:80", "vol:70", "next",             // a change on this side goes to the speaker, one time
+    notify("0d", "40"), "next",             // the speaker changed it to 50 %: this side takes it and asks again
+    "vol:70", "next",                       // the old value of this side, before it took the speaker's: not sent back
+    "vol:50", "next",                       // the same value does not go back
+    notify("0d", "40"),                     // no change: no key
+  ), [
+    "own=0 - key=0", "10110e03480000195831000005" + "0d00000000 key=0", "- key=0",
+    "- key=0", "20110e00480000195850000001" + "65 key=0", "- key=0",
+    "own=1 - key=0", "own=1 - key=0", "30110e00480000195850000001" + "58 key=0",
+    "- key=306", "40110e03480000195831000005" + "0d00000000 key=0",
+    "own=1 - key=0", "- key=0",
+    "own=1 - key=0", "- key=0",
+    "- key=0",
+  ]);
+  // a speaker without it: the samples carry the volume
+  assert.deepEqual(await rc("next", "12110e0a480000195831000001" + "00", "vol:60", "next"), ["10110e03480000195831000005" + "0d00000000 key=0", "- key=0", "own=0 - key=0", "- key=0"]);
 });

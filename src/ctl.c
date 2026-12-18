@@ -88,6 +88,13 @@ int ctl_tick(ctl_state *c, int64_t now_ms, long *seek_s) {
     return out;
 }
 
+int ctl_volume(ctl_state *c, int percent, int64_t now_ms) {
+    c->volume = percent < 0 ? 0 : percent > 100 ? 100 : percent;
+    c->volume_ms = c->key_ms = now_ms ? now_ms : 1;
+    c->visible = 1;
+    return CTL_DRAW | CTL_VOLUME;
+}
+
 int ctl_volume_shown(const ctl_state *c, int64_t now_ms) { return c->volume_ms && now_ms - c->volume_ms < CTL_VOLUME_MS; }
 
 long ctl_shown(const ctl_state *c, long pos_s) { return c->target_s >= 0 ? c->target_s : pos_s; }

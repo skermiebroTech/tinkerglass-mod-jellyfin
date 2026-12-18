@@ -23,7 +23,7 @@ typedef struct {
     unsigned long long starts;      /* times the timing started anew, the first included */
     unsigned long long packets;     /* sent */
     unsigned long long lost;        /* not taken by the link in time */
-    char link[280];                 /* see aout_describe */
+    char link[360];                 /* see aout_describe */
 } audio_stats;
 
 typedef struct audio audio;
@@ -35,7 +35,7 @@ audio *audio_open(const char *address, int delay_ms, char *err, size_t err_cap);
  * (1: as recorded). Returns after its packets went out, which is when they are due; *quit ends
  * the wait. 0, or -1 when the sink is gone. */
 int audio_frame(audio *a, const uint8_t *frame, size_t len, uint64_t heard_us, double speed, const volatile sig_atomic_t *quit);
-/* The volume in percent, 0 to 100 (100: as the stream has it). From any thread. */
+/* The volume in percent, 0 to 100 (100: as the stream has it). From the thread that gives the frames. */
 void audio_set_volume(audio *a, int percent);
 /* The speaker's media buttons: audio_state tells it that the film plays or is paused, and the
  * title; audio_key gives the next button that it pressed (AVRCP_KEY_ of avrcp.h), or 0. From the

@@ -334,6 +334,14 @@ test("the speaker's buttons pause and play, and the speaker hears of the state",
     ["state playing=1 title=", "state playing=0 title=", "state playing=1 title="]);
 });
 
+test("a volume from the speaker is taken, and logged", { skip: skipPlayer }, async () => {
+  // 0x100 + 40: the speaker set 40 %
+  const r = await play("/sound.ts", { speaker: true, env: { AOUT_DELAY_MS: "100", AOUT_KEYS: "600:296" } });
+  assert.equal(r.code, 0, r.journal);
+  assert.match(r.journal, /the speaker set the volume: 40 %/);
+  assert.deepEqual(r.sound.filter((l) => l.startsWith("volume")), ["volume 100", "volume 40"]);
+});
+
 test("without a link to the speaker, or when it goes, the pictures play on", { skip: skipPlayer }, async () => {
   const none = await play("/sound.ts", { speaker: true, env: { AOUT_FAIL: "1" } });
   assert.equal(none.code, 0, none.journal);
