@@ -320,6 +320,20 @@ test("a pause stops the sound, and it starts again in step", { skip: skipPlayer 
   assert.ok(all.length > 110, `${all.length} packets`);
 });
 
+test("the speaker's buttons pause and play, and the speaker hears of the state", { skip: skipPlayer }, async () => {
+  // 2: pause, 1: play (AVRCP_KEY_)
+  const r = await play("/sound.ts", { speaker: true, env: { AOUT_DELAY_MS: "100", AOUT_KEYS: "700:2,1500:1" } });
+  assert.equal(r.code, 0, r.journal);
+  assert.match(r.journal, /media button: pause[^]*media button: play/);
+  const all = packets(r);
+  const gaps = all.slice(1).map((p, i) => p.at - all[i].at);
+  const longest = Math.max(...gaps);
+  assert.ok(longest > 600 && longest < 1000, `longest gap ${longest} ms`);
+  assert.ok(all.length > 110, `${all.length} packets`);
+  assert.deepEqual(r.sound.filter((l) => l.startsWith("state")).map((l) => l.replace(/ at=\S+/, "")),
+    ["state playing=1 title=", "state playing=0 title=", "state playing=1 title="]);
+});
+
 test("without a link to the speaker, or when it goes, the pictures play on", { skip: skipPlayer }, async () => {
   const none = await play("/sound.ts", { speaker: true, env: { AOUT_FAIL: "1" } });
   assert.equal(none.code, 0, none.journal);

@@ -66,10 +66,13 @@ typedef struct {
     int fit_display;                /* change the speed so that a picture lasts whole screen refreshes */
     const char *speaker;            /* the Bluetooth address of a paired speaker; NULL or "": no sound */
     int audio_delay_ms;             /* from a packet to the sound, for a speaker that does not report it */
+    const volatile sig_atomic_t *volume;    /* the sound's volume in percent, read for each frame; NULL: 100 */
     size_t queue_bytes;             /* stream data kept ahead of the players */
     int timeout_ms;                 /* 0: 15 s without data ends the stream */
     void (*progress)(void *user, const play_stats *st);     /* about once a second, may be NULL */
     void (*note)(void *user, const char *text);             /* a line for the log, may be NULL */
+    const char *title;              /* for a speaker that shows it; may be NULL */
+    void (*media_key)(void *user, int key);                 /* a media button of the speaker (AVRCP_KEY_ of avrcp.h), from the sound thread; may be NULL */
     void *user;
 } play_opts;
 

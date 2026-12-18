@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include "../aout.h"
 #include "../avdtp.h"
+#include "../avrcp.h"
 
 /* <bluetooth/bluetooth.h> and <bluetooth/l2cap.h> of the kernel, which the NDK does not have */
 #define AF_BLUETOOTH 31
@@ -29,12 +30,18 @@ struct l2cap_options { uint16_t omtu, imtu, flush_to; uint8_t mode, fcs, max_tx;
 /* headphones that get no answer to their own service search hold the connection for 10 s */
 #define CONNECT_S 25
 #define ANSWER_MS 5000
+/* the channel of the media buttons is not needed for the sound: a short wait only */
+#define BUTTONS_S 3
 /* AirPods Pro stay silent when packets come again after a pause without a suspend and a start
  * (measured: 3 timing starts, 1 stream start, no sound after the first pause) */
 #define GAP_MS 500
 
 struct aout {
     int sig, media;
+    int ctl;                /* the AVCTP channel of the media buttons, -1: none */
+    avrcp rc;
+    int keys[8], key_r, key_w;
+    char no_buttons[48];
     int label;
     int seid;
     int delay_tenth_ms;     /* -1: not reported */
@@ -60,17 +67,17 @@ static void ended(aout *a, const char *what, int with_errno) {
     else snprintf(a->ended, sizeof a->ended, "%s", what);
 }
 
-static int l2connect(const uint8_t *bd, int *omtu) {
+static int l2connect(const uint8_t *bd, int psm, int wait_s, int *omtu) {
     int s = socket(AF_BLUETOOTH, SOCK_SEQPACKET, BTPROTO_L2CAP);
     if (s < 0) return -1;
     struct sockaddr_l2 a = { .family = AF_BLUETOOTH };
     struct bt_security sec = { .level = BT_SECURITY_MEDIUM };
     /* the send timeout also ends a connect to a sink that is not there */
-    struct timeval tv = { .tv_sec = CONNECT_S };
+    struct timeval tv = { .tv_sec = wait_s };
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     if (bind(s, (struct sockaddr *)&a, sizeof a) < 0) goto fail;
     setsockopt(s, SOL_BLUETOOTH, BT_SECURITY, &sec, sizeof sec);
-    a.psm = AVDTP_PSM;
+    a.psm = (uint16_t)psm;
     memcpy(a.bdaddr, bd, 6);
     if (connect(s, (struct sockaddr *)&a, sizeof a) < 0) goto fail;
     struct l2cap_options o;
@@ -147,7 +154,9 @@ aout *aout_open(const char *address, aout_info *info, char *err, size_t err_cap)
     a->media = -1;
     a->delay_tenth_ms = -1;
     int t0 = now_ms();
-    a->sig = l2connect(bd, NULL);
+    a->ctl = -1;
+    avrcp_init(&a->rc);
+    a->sig = l2connect(bd, AVDTP_PSM, CONNECT_S, NULL);
     a->connect_ms = now_ms() - t0;
     if (a->sig < 0) {
         if (errno == ETIMEDOUT || errno == EHOSTDOWN) fail(err, err_cap, "the speaker did not answer: switch it on, near the goggles, and not in use by another device", 0);
@@ -179,7 +188,7 @@ aout *aout_open(const char *address, aout_info *info, char *err, size_t err_cap)
         goto bad;
     }
     int omtu = 672;
-    a->media = l2connect(bd, &omtu);
+    a->media = l2connect(bd, AVDTP_PSM, CONNECT_S, &omtu);
     if (a->media < 0) {
         fail(err, err_cap, "no media channel to the speaker", 1);
         goto bad;
@@ -188,6 +197,10 @@ aout *aout_open(const char *address, aout_info *info, char *err, size_t err_cap)
     struct timeval tv = { .tv_usec = 100000 };
     setsockopt(a->media, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
     a->setup_ms = now_ms() - t0;
+    /* The speaker did not open this channel by itself (measured with AirPods Pro: none after 10 s
+     * of sound), and the firmware's daemon does not open it either. */
+    a->ctl = l2connect(bd, AVCTP_PSM, BUTTONS_S, NULL);
+    if (a->ctl < 0) snprintf(a->no_buttons, sizeof a->no_buttons, "%s", strerror(errno));
     info->rate = cfg.rate;
     info->bitpool = cfg.bitpool;
     info->max_packet = omtu;
@@ -208,7 +221,40 @@ int aout_poll(aout *a) {
         }
         serve(a, r, (size_t)got);
     }
+    p.fd = a->ctl;
+    while (a->ctl >= 0 && poll(&p, 1, 0) > 0) {
+        uint8_t out[512];
+        int key;
+        ssize_t got = read(a->ctl, r, sizeof r);
+        if (got <= 0) {
+            /* the sound goes on without the buttons */
+            snprintf(a->no_buttons, sizeof a->no_buttons, "%s", got ? strerror(errno) : "closed by the speaker");
+            close(a->ctl);
+            a->ctl = -1;
+            break;
+        }
+        size_t n = avrcp_answer(&a->rc, r, (size_t)got, out, sizeof out, &key);
+        if (n && write(a->ctl, out, n) < 0) continue;
+        if (key && (a->key_w + 1) % 8 != a->key_r) {
+            a->keys[a->key_w] = key;
+            a->key_w = (a->key_w + 1) % 8;
+        }
+    }
     return a->closed ? -1 : 0;
+}
+
+void aout_state(aout *a, int playing, const char *title) {
+    uint8_t out[32];
+    if (title && strncmp(a->rc.title, title, sizeof a->rc.title - 1)) snprintf(a->rc.title, sizeof a->rc.title, "%s", title);
+    size_t n = avrcp_status(&a->rc, playing ? AVRCP_PLAYING : AVRCP_PAUSED, out, sizeof out);
+    if (n && a->ctl >= 0 && write(a->ctl, out, n) < 0) return;
+}
+
+int aout_key(aout *a) {
+    if (a->key_r == a->key_w) return 0;
+    int k = a->keys[a->key_r];
+    a->key_r = (a->key_r + 1) % 8;
+    return k;
 }
 
 int aout_send(aout *a, const uint8_t *packet, size_t len) {
@@ -243,6 +289,7 @@ void aout_close(aout *a) {
         uint8_t acp = (uint8_t)(a->seid << 2);
         command(a, AVDTP_CLOSE, &acp, 1, NULL, 0, NULL, 500);
     }
+    if (a->ctl >= 0) close(a->ctl);
     if (a->media >= 0) close(a->media);
     if (a->sig >= 0) close(a->sig);
     free(a);
@@ -251,5 +298,12 @@ void aout_close(aout *a) {
 void aout_describe(const aout *a, char *out, size_t cap) {
     int n = snprintf(out, cap, "link in %d ms, stream in %d ms, %d starts; the speaker asked", a->connect_ms, a->setup_ms, a->starts);
     for (int i = 0; i < a->asked_n && n > 0 && (size_t)n < cap; i++) n += snprintf(out + n, cap - (size_t)n, " %02x", a->asked[i]);
+    if (n > 0 && (size_t)n < cap) {
+        if (a->no_buttons[0]) n += snprintf(out + n, cap - (size_t)n, "; no media buttons: %s", a->no_buttons);
+        else {
+            n += snprintf(out + n, cap - (size_t)n, "; media buttons: %u messages, %u presses, first", a->rc.commands, a->rc.presses);
+            for (int i = 0; i < a->rc.asked_n && n > 0 && (size_t)n < cap; i++) n += snprintf(out + n, cap - (size_t)n, " %02x", a->rc.asked[i]);
+        }
+    }
     if (n > 0 && (size_t)n < cap && a->ended[0]) snprintf(out + n, cap - (size_t)n, "; ended: %s", a->ended);
 }

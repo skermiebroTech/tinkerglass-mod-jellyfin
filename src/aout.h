@@ -22,6 +22,11 @@ int aout_send(aout *a, const uint8_t *packet, size_t len);
 /* Answers what the sink asked meanwhile; call it while no packet goes out (a pause). 0, or -1
  * when the link is gone. */
 int aout_poll(aout *a);
+/* The sink's media buttons. aout_state: the film plays (1) or is paused (0), and its title; the
+ * sink is told so. aout_key: the next button that the sink pressed (AVRCP_KEY_ of avrcp.h), 0
+ * when there is none. Both from the thread that sends. */
+void aout_state(aout *a, int playing, const char *title);
+int aout_key(aout *a);
 /* The sink's own delay from a packet to the sound, in ms; -1 when it did not report one. */
 int aout_delay_ms(const aout *a);
 /* What happened on the link, for the log: times of the connection, the sink's questions, why it ended. */

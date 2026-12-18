@@ -159,6 +159,12 @@ static void picture(player *p, const uq_unit *u) {
 }
 
 /* The sound thread: each AAC frame of a unit gets the time of the picture with its timestamp. */
+static void media_keys(player *p) {
+    int k;
+    while ((k = audio_key(p->snd)) != 0)
+        if (p->o->media_key) p->o->media_key(p->o->user, k);
+}
+
 static void *sound_main(void *arg) {
     player *p = arg;
     int lost = 0;
@@ -185,15 +191,21 @@ static void *sound_main(void *arg) {
                 pthread_mutex_unlock(&p->clock);
                 if (ready) break;
                 waited = 1;
+                /* the speaker hears of a pause, not of a wait for data */
+                if (paused(p)) audio_state(p->snd, 0, p->o->title);
                 if (audio_idle(p->snd) < 0) {
                     lost = 1;
                     break;
                 }
+                media_keys(p);
                 usleep(10000);
             }
             if (stopped(p) || lost) break;
             if (waited) audio_restart(p->snd);
+            if (p->o->volume) audio_set_volume(p->snd, *p->o->volume);
+            audio_state(p->snd, 1, p->o->title);
             if (audio_frame(p->snd, u->data + off, f.len, heard, speed, &p->quit) < 0) lost = 1;
+            media_keys(p);
             pts = (pts + (int64_t)f.samples * 90000 / f.rate) & TICKS_33;
         }
         free(u);

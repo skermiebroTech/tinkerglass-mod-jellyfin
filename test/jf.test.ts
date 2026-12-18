@@ -441,18 +441,46 @@ test("the buttons: OK pauses, steps collect into one seek, Back stops", { skip }
     "seek draw seek=180 visible=1 paused=0 shown=102",
     "- seek=-1 visible=1 paused=0 shown=180",
   ]);
-  // the ends: not before the start, not into the last seconds; large steps; OK starts the seek at once, and a paused film plays
-  assert.deepEqual(await ctl(600, 1, "LEFT:0:4", "OK:100:4", "UP:200:0", "UP:300:0", "UP:400:0", "DOWN:500:0", "OK:600:0"), [
+  // the ends: not before the start, not into the last seconds; OK starts the seek at once, and a paused film plays
+  assert.deepEqual(await ctl(600, 1, "LEFT:0:4", "OK:100:4"), [
     "draw seek=-1 visible=1 paused=1 shown=0",
     "seek play draw seek=0 visible=1 paused=0 shown=4",
-    "draw seek=-1 visible=1 paused=0 shown=300",
+  ]);
+  // after three steps in one direction the steps are large; the other direction starts small again
+  assert.deepEqual(await ctl(600, 0, "RIGHT:0:0", "RIGHT:100:0", "RIGHT:200:0", "RIGHT:300:0", "RIGHT:400:0", "LEFT:500:0", "LEFT:600:0", "LEFT:700:0", "LEFT:800:0", "OK:900:0"), [
+    "draw seek=-1 visible=1 paused=0 shown=30",
+    "draw seek=-1 visible=1 paused=0 shown=60",
+    "draw seek=-1 visible=1 paused=0 shown=90",
+    "draw seek=-1 visible=1 paused=0 shown=390",
     "draw seek=-1 visible=1 paused=0 shown=595",
-    "draw seek=-1 visible=1 paused=0 shown=595",
-    "draw seek=-1 visible=1 paused=0 shown=295",
-    "seek draw seek=295 visible=1 paused=0 shown=0",
+    "draw seek=-1 visible=1 paused=0 shown=585",
+    "draw seek=-1 visible=1 paused=0 shown=575",
+    "draw seek=-1 visible=1 paused=0 shown=565",
+    "draw seek=-1 visible=1 paused=0 shown=265",
+    "seek draw seek=265 visible=1 paused=0 shown=0",
+  ]);
+  // a speaker's buttons: Play in a pause plays; Play while the film plays pauses; Pause in a pause does nothing; next and previous are steps
+  assert.deepEqual(await ctl(600, 1, "PAUSE:0:50", "PLAY:100:50", "PLAY:200:50", "PAUSE:300:50", "PLAY:400:50", "PAUSE:500:50", "NEXT:600:50", "PREV:700:50"), [
+    "- seek=-1 visible=1 paused=1 shown=50",
+    "play draw seek=-1 visible=1 paused=0 shown=50",
+    "pause draw seek=-1 visible=1 paused=1 shown=50",
+    "- seek=-1 visible=1 paused=1 shown=50",
+    "play draw seek=-1 visible=1 paused=0 shown=50",
+    "pause draw seek=-1 visible=1 paused=1 shown=50",
+    "draw seek=-1 visible=1 paused=1 shown=80",
+    "draw seek=-1 visible=1 paused=1 shown=70",
   ]);
   // a length that is not known: no upper limit
-  assert.match((await ctl(0, 0, "UP:0:10"))[0], /shown=310$/);
+  assert.match((await ctl(0, 0, "RIGHT:0:10", "RIGHT:1:10", "RIGHT:2:10", "RIGHT:3:10")).at(-1)!, /shown=400$/);
+  // Up and Down: the volume in steps of 5, between 0 and 100; the bar shows it for 2 s; no seek, no pause
+  assert.deepEqual(await ctl(600, 0, "UP:1000:50", "DOWN:1100:50", "DOWN:1200:50", "T:3100:52", "T:3200:52", "T:5200:54"), [
+    "draw seek=-1 visible=1 paused=0 shown=50 volume=100",      // at the top already: nothing changes
+    "volume draw seek=-1 visible=1 paused=0 shown=50 volume=95",
+    "volume draw seek=-1 visible=1 paused=0 shown=50 volume=90",
+    "- seek=-1 visible=1 paused=0 shown=52 volume=90",
+    "- seek=-1 visible=1 paused=0 shown=52",
+    "draw seek=-1 visible=0 paused=0 shown=54",
+  ]);
 });
 
 /** The colours of a dumped frame in a rectangle, as a count for each 0xRRGGBB. */
@@ -774,4 +802,14 @@ test("a seek shows the trickplay picture of its target above the bar", { skip: s
   } finally {
     trick = null;
   }
+});
+
+test("the volume: Down makes the sound quieter, the bar shows it, and the next film has it", { skip: skipProgram || (!hasFfmpeg && "no ffmpeg") }, async () => {
+  const r = await player(["--play", "e1", "0"], { session: true, keys: "TIMEOUT,DOWN,DOWN,TIMEOUT,BACK" });
+  assert.equal(r.code, 0, r.log);
+  assert.equal(readFileSync(join(r.data, "volume"), "utf8"), "volume=90\n");
+  assert.match(r.uiText + readdirSync(r.frames).length, /./);
+  // nothing changed: no file is written
+  const same = await player(["--play", "e1", "0"], { session: true, keys: "TIMEOUT,BACK" });
+  assert.ok(!existsSync(join(same.data, "volume")));
 });

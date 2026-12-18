@@ -20,8 +20,12 @@ Mod ID: `skermiebrotech_jellyfin`. Licence: AGPL-3.0-or-later.
     one you choose and keeps it as the speaker. "Forget this device" removes a pairing.
   - Up and Down move, OK opens, Back or Left goes up one level, a long Back closes.
 - **While a film plays**: OK pauses and plays. Left and Right move the position by 10 s back and
-  30 s on, Down and Up by 5 minutes. Steps add up; the film moves 0.8 s after the last step, or
-  at once with OK. Back stops. A bar at the foot of the screen shows the title, the position
+  30 s on; after three steps in one direction each further step is 5 minutes. Steps add up; the
+  film moves 0.8 s after the last step, or at once with OK. Up and Down change the volume of
+  the sound in steps of 5 %; the bar shows it for 2 s, and the mod keeps it (`volume_file`).
+  Back stops.
+- **The speaker's own buttons**: play and pause on the speaker pause and play the film; next
+  and previous are a step on and a step back. A bar at the foot of the screen shows the title, the position
   and the length for 4 s after a button, and all the time in the pause. While the bar shows,
   the goggles' own indicators (battery, storage, messages) show too.
 - **Themes**: the library and the bar use the platform's UI toolkit and read the palette that a
@@ -97,6 +101,17 @@ caller's thread shows the pictures. A third thread plays the sound:
   AirPods Pro suspend a stream that is silent for 3 s.
 - When the speaker does not answer, or the link goes during a film, the pictures play on
   without sound.
+- The volume is a gain on the decoded samples, before the SBC encoder (the square of the
+  percentage, so that equal steps sound equal). The speaker's own volume stays as it is.
+- The media buttons: after the stream is set up, the player opens a third L2CAP channel to the
+  speaker (AVCTP, PSM 0x17) and is the AVRCP target on it (`src/avrcp.c`): it accepts the
+  pass-through commands play, pause, stop, forward and backward, tells the play state to a
+  speaker that asks for it (capabilities, play status, the "playback status changed" event),
+  and gives the title. AirPods Pro did not open this channel by themselves in 10 s of sound,
+  and the firmware's daemon, which listens on that PSM, did not either. "Play" while the film
+  plays is a pause, for a speaker that does not follow the state; "pause" in a pause does
+  nothing, because headphones send it when they come off the ear. Without the channel the
+  sound plays as before.
 
 The Speaker page of the library starts the radio and the Bluetooth daemon and pairs (see
 "Bluetooth start"). The player itself starts nothing: without a running radio a film plays
@@ -184,7 +199,8 @@ pair, trust, remove) go through the firmware's `libdbus.so`, loaded at run time.
 | `src/adts.c`, `src/resample.c`, `src/avdtp.c` | AAC framing, rate conversion, the A2DP source's messages | `test/audio.test.ts` |
 | `src/audio.c` | sound timing: decode, convert, encode, send each packet at its time | `test/play.test.ts` (fake codecs and a fake speaker) |
 | `src/dev/` | the firmware's AAC decoder and SBC encoder, the Bluetooth link | none: goggles only |
-| `src/ctl.c` | what the buttons do while a film plays: pause, collected seek steps, when the bar shows | `test/jf.test.ts` |
+| `src/ctl.c` | what the buttons do while a film plays: pause, collected seek steps, the volume, the speaker's buttons, when the bar shows | `test/jf.test.ts` |
+| `src/avrcp.c` | the AVRCP target's answers to the speaker's media buttons and questions | `test/audio.test.ts`, `test/play.test.ts` (a fake speaker that presses buttons) |
 | `src/jpg.c` | baseline JPEG decoder for one rectangle of a picture | `test/jf.test.ts` (sheets from ffmpeg's encoder) |
 | `src/png.c`, `src/art.c` | PNG decoder with its own inflate; an item's pictures from the server, their scaling, the load icon | `test/jf.test.ts` |
 | `src/osd.c` | the control bar, the load screen and the seek's load icon, in the theme's colours and shapes | `test/jf.test.ts` (dumped frames) |
@@ -222,6 +238,8 @@ without them. The platform's `pnpm test` does not run them.
 | Control bar, pause, seek on the goggles | **run on hardware**, with a stand-in server on the host through `adb reverse` (a 4 minute test pattern, 1920x800, 23.976 pictures a second, no sound): OK paused and the bar showed over the film; two seeks (to 1:11 and to 3:55) continued on the same decoder at the right timecode; 1497 of 1513 picture intervals were 30 to 50 ms; the server got the position at the pause, at each seek and at the end. With the real server and AirPods Pro: pause and play with sound (after the correction in "Seek"), seeks in 5.3 to 5.9 s, the load screen with the film's backdrop, the load icon during a seek, the cover in the bar (snapshots). The sound after a seek was not confirmed by ear |
 | Speaker page on the goggles | **run on hardware** against a Bluetooth stack that was started by hand before: the page showed the paired headphones as the speaker, and a search found a new device. After a restart of the goggles, "Switch Bluetooth on" started the Bluetooth programs and the paired headphones played. Not tested on hardware: pairing from the page, "Forget this device" |
 | Grid view on the goggles | **run on hardware**: the Movies library as a grid with the covers, the marks and the selection (snapshot); a film started from a cell |
+| Volume | **run on hardware** for the bar: three Down presses showed "Volume 85 %" (snapshot). The change of the loudness is in the host tests only; not confirmed by ear |
+| Media buttons of the speaker | **run on hardware** for the channel: AirPods Pro accepted it and sent three messages (capabilities, two event registrations), which the player answered. A button press on the AirPods is not tested yet; the buttons' effect is in the host tests |
 | Trickplay pictures | host tests only: the test film on the real server had no trickplay data, so no picture showed on the goggles |
 | Themes | host tests only: the bar and the library take the colours and shapes of a palette file. Not seen on the goggles with the Themes mod |
 
@@ -248,6 +266,9 @@ Measured on one pair of goggles with the tools in `bench/`.
 3. Sign-in with Quick Connect: done. Open: the sign-in on the goggles' screen.
 4. Library, controls, seek, Bluetooth pairing: written (see "Validation" for what ran on
    hardware). Open: search, subtitles and audio track choice, the next episode, pictures of the
-   items, a control bar without the goggles' own indicators.
+   a control bar without the goggles' own indicators.
+5. To do: sound on a wired USB-C headphone adapter (needs an adapter with its own converter
+   for the test), protection of the OLED panels against burn-in (the bar, the load screen and
+   a paused picture stay for a long time).
 
 Not affiliated with, authorized or endorsed by DJI or the Jellyfin project.

@@ -8,6 +8,7 @@
 #include "png.h"
 #include "adts.h"
 #include "avdtp.h"
+#include "avrcp.h"
 #include "ctl.h"
 #include "http.h"
 #include "jf.h"
@@ -323,7 +324,7 @@ static int cmd_avdtp(int argc, char **argv) {
 
 /* ctl <duration_s> <paused> <KEY:ms:pos_s>...   KEY: OK LEFT RIGHT UP DOWN BACK, or T for time only */
 static int cmd_ctl(int argc, char **argv) {
-    static const char *names[] = { "T", "OK", "LEFT", "RIGHT", "UP", "DOWN", "BACK" };
+    static const char *names[] = { "T", "OK", "LEFT", "RIGHT", "UP", "DOWN", "BACK", "PLAY", "PAUSE", "NEXT", "PREV" };
     ctl_state c;
     ctl_init(&c, atol(argv[0]), atoi(argv[1]));
     for (int i = 2; i < argc; i++) {
@@ -332,10 +333,29 @@ static int cmd_ctl(int argc, char **argv) {
         long pos, seek = -1;
         if (sscanf(argv[i], "%7[A-Z]:%lld:%ld", key, &ms, &pos) != 3) return 2;
         int k = 0;
-        for (int j = 0; j < 7; j++) if (!strcmp(key, names[j])) k = j;
+        for (int j = 0; j < 11; j++) if (!strcmp(key, names[j])) k = j;
         int act = ctl_key(&c, k, pos, ms, &seek) | ctl_tick(&c, ms, &seek);
-        printf("%s%s%s%s%s seek=%ld visible=%d paused=%d shown=%ld\n", act & CTL_STOP ? "stop " : "", act & CTL_SEEK ? "seek " : "", act & CTL_PAUSE ? "pause " : "",
-               act & CTL_PLAY ? "play " : "", act & CTL_DRAW ? "draw" : "-", seek, c.visible, c.paused, ctl_shown(&c, pos));
+        printf("%s%s%s%s%s%s seek=%ld visible=%d paused=%d shown=%ld", act & CTL_STOP ? "stop " : "", act & CTL_SEEK ? "seek " : "", act & CTL_PAUSE ? "pause " : "",
+               act & CTL_PLAY ? "play " : "", act & CTL_VOLUME ? "volume " : "", act & CTL_DRAW ? "draw" : "-", seek, c.visible, c.paused, ctl_shown(&c, pos));
+        if (ctl_volume_shown(&c, ms)) printf(" volume=%d", c.volume);
+        printf("\n");
+    }
+    return 0;
+}
+
+/* avrcp <title> <hex or "playing" or "paused">...: the answers of the target, one line each */
+static int cmd_avrcp(int argc, char **argv) {
+    avrcp t;
+    uint8_t in[512], out[512];
+    avrcp_init(&t);
+    snprintf(t.title, sizeof t.title, "%s", argv[0]);
+    for (int i = 1; i < argc; i++) {
+        int key = 0;
+        size_t n = !strcmp(argv[i], "playing") ? avrcp_status(&t, AVRCP_PLAYING, out, sizeof out)
+                 : !strcmp(argv[i], "paused") ? avrcp_status(&t, AVRCP_PAUSED, out, sizeof out)
+                 : avrcp_answer(&t, in, read_hex(argv[i], in, sizeof in), out, sizeof out, &key);
+        for (size_t j = 0; j < n; j++) printf("%02x", out[j]);
+        printf("%s key=%d\n", n ? "" : "-", key);
     }
     return 0;
 }
@@ -380,6 +400,7 @@ int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "resample")) return cmd_resample(argc - 2, argv + 2);
     if (argc > 2 && !strcmp(argv[1], "avdtp")) return cmd_avdtp(argc - 2, argv + 2);
     if (argc > 2 && !strcmp(argv[1], "sps")) return cmd_sps(argv[2]);
+    if (argc > 3 && !strcmp(argv[1], "avrcp")) return cmd_avrcp(argc - 2, argv + 2);
     if (argc > 3 && !strcmp(argv[1], "ctl")) return cmd_ctl(argc - 2, argv + 2);
     if (argc > 2 && !strcmp(argv[1], "pace")) return cmd_pace(argc - 2, argv + 2);
     if (argc > 2 && !strcmp(argv[1], "json")) return cmd_json(argv[2]);

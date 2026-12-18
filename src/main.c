@@ -21,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "art.h"
+#include "avrcp.h"
 #include "browse.h"
 #include "ctl.h"
 #include "http.h"
@@ -272,7 +273,36 @@ typedef struct {
 static volatile sig_atomic_t g_trick_s = -1;    /* the position whose picture is wanted, -1: none */
 
 static volatile sig_atomic_t g_seek = -1, g_pos_s, g_sound, g_bar_done, g_wait = 1;
+static volatile sig_atomic_t g_volume = 100;
 static volatile long long g_show_ms;    /* the clock time of the stream's first picture */
+
+/* The speaker's media buttons, from the sound thread to the bar's thread. */
+static volatile sig_atomic_t g_media[8], g_media_r, g_media_w, g_has_bar;
+
+static void on_media_key(void *user, int key) {
+    (void)user;
+    static const char *const names[] = { "", "play", "pause", "stop", "next", "previous" };
+    logf_("media button: %s", key > 0 && key < 6 ? names[key] : "?");
+    if (!g_has_bar) {
+        /* no bar (a stream by its address): play and pause only */
+        if (key == AVRCP_KEY_PLAY) g_paused = !g_paused;
+        else if (key == AVRCP_KEY_PAUSE || key == AVRCP_KEY_STOP) g_paused = 1;
+        return;
+    }
+    int next = (g_media_w + 1) % 8;
+    if (next == g_media_r) return;
+    g_media[g_media_w] = key;
+    g_media_w = next;
+}
+
+static int media_key(void) {
+    static const int keys[] = { [AVRCP_KEY_PLAY] = CTL_KEY_MEDIA_PLAY, [AVRCP_KEY_PAUSE] = CTL_KEY_MEDIA_PAUSE, [AVRCP_KEY_STOP] = CTL_KEY_MEDIA_PAUSE,
+                                [AVRCP_KEY_NEXT] = CTL_KEY_MEDIA_NEXT, [AVRCP_KEY_PREV] = CTL_KEY_MEDIA_PREV };
+    if (g_media_r == g_media_w) return CTL_KEY_NONE;
+    int k = g_media[g_media_r];
+    g_media_r = (g_media_r + 1) % 8;
+    return k > 0 && k < (int)(sizeof keys / sizeof *keys) ? keys[k] : CTL_KEY_NONE;
+}
 
 static void on_note(void *user, const char *text) {
     (void)user;
@@ -423,6 +453,9 @@ static void *bar_main(void *arg) {
     int drawn_gen = -1;
     ctl_state c;
     ctl_init(&c, pl->duration_s, g_paused);
+    c.volume = g_volume;
+    c.volume_step = TG_JELLYFIN_VOLUME_STEP;
+    int drawn_volume = -1;
     int shown = -1, drawn_paused = -1, drawn_sound = 0, drawn_poster = 0, alpha = -1;
     int loading = 1, waited = 0, drawn_backdrop = -1;
     long drawn_s = -1;
@@ -465,11 +498,14 @@ static void *bar_main(void *arg) {
             c.visible = 1;
             c.key_ms = now;
         }
-        int act = ctl_key(&c, k >= 0 && k < (int)(sizeof keys / sizeof *keys) ? keys[k] : CTL_KEY_NONE, g_pos_s, now, &seek) | ctl_tick(&c, now, &seek);
+        int key = k >= 0 && k < (int)(sizeof keys / sizeof *keys) ? keys[k] : CTL_KEY_NONE;
+        if (key == CTL_KEY_NONE) key = media_key();
+        int act = ctl_key(&c, key, g_pos_s, now, &seek) | ctl_tick(&c, now, &seek);
         if (act & CTL_STOP) {
             g_stop = 1;
             break;
         }
+        if (act & CTL_VOLUME) g_volume = c.volume;
         if (act & CTL_PAUSE) g_paused = 1;
         if (act & CTL_PLAY) g_paused = 0;
         if (act & CTL_SEEK) {
@@ -484,9 +520,11 @@ static void *bar_main(void *arg) {
         }
         long at = ctl_shown(&c, g_pos_s);
         int draw = 0;
-        if (c.visible != shown || (c.visible && (at != drawn_s || c.paused != drawn_paused || g_sound != drawn_sound || pl->has_poster != drawn_poster))) {
+        int volume = ctl_volume_shown(&c, now) ? c.volume : -1;
+        if (c.visible != shown || (c.visible && (at != drawn_s || c.paused != drawn_paused || g_sound != drawn_sound || pl->has_poster != drawn_poster || volume != drawn_volume))) {
             osd_view v = { .title = pl->title, .pos_s = at, .duration_s = pl->duration_s, .paused = c.paused, .seeking = c.target_s >= 0, .sound = g_sound,
-                           .poster = pl->has_poster ? &pl->poster : NULL };
+                           .poster = pl->has_poster ? &pl->poster : NULL, .volume = volume };
+            drawn_volume = volume;
             osd_theme(getenv("TG_RUN_ROOT"));
             osd_draw(ui, &v, c.visible);
             draw = 1;
@@ -556,12 +594,12 @@ static int play_stream(playing *pl, const char *url, const char *headers, const 
     /* host tests: the toolkit reads its keys from $TG_UI_KEYS, and ends the program without them */
     if (getenv("TG_UI_KEYS"))
 #endif
-        has_bar = pthread_create(&bar, NULL, bar_main, pl) == 0;
+        g_has_bar = has_bar = pthread_create(&bar, NULL, bar_main, pl) == 0;
     const char *lead = getenv("JF_LEAD_MS");
     play_opts o = { .url = url, .headers = headers, .stop = &g_stop, .paused = &g_paused, .reorder = reorder, .lead_ms = lead ? atoi(lead) : TG_JELLYFIN_PLAY_LEAD_MS,
                     .seek_lead_ms = lead ? atoi(lead) : TG_JELLYFIN_SEEK_LEAD_MS,
                     .decode_ms = getenv("JF_DECODE_MS") ? atoi(getenv("JF_DECODE_MS")) : TG_JELLYFIN_PLAY_DECODE_MS,
-                    .fit_display = !getenv("JF_NO_FIT"), .progress = on_progress, .note = on_note, .speaker = speaker, .queue_bytes = TG_JELLYFIN_PLAY_QUEUE_BYTES,
+                    .fit_display = !getenv("JF_NO_FIT"), .progress = on_progress, .note = on_note, .title = pl->title, .media_key = on_media_key, .speaker = speaker, .volume = &g_volume, .queue_bytes = TG_JELLYFIN_PLAY_QUEUE_BYTES,
                     .audio_delay_ms = getenv("JF_AUDIO_DELAY_MS") ? atoi(getenv("JF_AUDIO_DELAY_MS")) : TG_JELLYFIN_AUDIO_DELAY_MS,
                     .source = pl->item ? item_stream : NULL, .start_s = start_s, .seek_s = pl->item ? &g_seek : NULL, .user = pl };
     logf_("play %s (reorder %d, lead %d ms)", pl->item ? pl->item : url, reorder, o.lead_ms);
@@ -614,6 +652,12 @@ static int play_item(const char *data_dir, const char *config_file, const char *
         return 1;
     }
     speaker_address(data_dir, config_file, speaker, sizeof speaker);
+    char volume_path[512] = "", volume_text[32];
+    if (!store_path(volume_path, sizeof volume_path, data_dir, TG_JELLYFIN_VOLUME_FILE) && store_get(volume_path, "volume", volume_text, sizeof volume_text)) {
+        int v = atoi(volume_text);
+        g_volume = v < 0 ? 0 : v > 100 ? 100 : v;
+    }
+    int volume_before = g_volume;
     pthread_mutex_init(&pl.mu, NULL);
     pthread_mutex_init(&pl.trick_mu, NULL);
     pl.item = item;
@@ -645,6 +689,10 @@ static int play_item(const char *data_dir, const char *config_file, const char *
     play_stats st;
     int rc = play_stream(&pl, NULL, header, speaker, start_s, 1, &st);
     if (pl.has_after) pthread_join(pl.after, NULL);
+    if (g_volume != volume_before && volume_path[0]) {
+        snprintf(volume_text, sizeof volume_text, "volume=%d\n", (int)g_volume);
+        store_put(volume_path, volume_text);
+    }
     /* after Back the stop flag is set: these calls must still go out, and the transcoder must not run on */
     pl.c.stop = NULL;
     pl.c.timeout_ms = TG_JELLYFIN_PROBE_TIMEOUT_MS;

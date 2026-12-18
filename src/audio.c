@@ -20,6 +20,7 @@ struct audio {
     int default_delay_ms;
     resampler rs;
     int synced;
+    volatile sig_atomic_t gain;     /* of 256 */
     uint64_t t0;                /* the time at which output frame 0 goes out */
     uint64_t made, sent;        /* output frames since t0: resampled, in packets */
     int16_t fifo[FIFO_FRAMES * 2];
@@ -42,6 +43,7 @@ audio *audio_open(const char *address, int delay_ms, char *err, size_t err_cap) 
     audio *a = calloc(1, sizeof *a);
     if (!a) return NULL;
     a->default_delay_ms = delay_ms;
+    a->gain = 256;
     a->dec = adec_open();
     if (!a->dec) {
         strncpy(err, "no AAC decoder", err_cap - 1);
@@ -69,6 +71,13 @@ bad:
 }
 
 void audio_restart(audio *a) { a->synced = 0; }
+
+void audio_set_volume(audio *a, int percent) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    /* the square: equal steps then sound like equal steps */
+    a->gain = percent * percent * 256 / 10000;
+}
 
 static uint64_t frames_us(const audio *a, uint64_t frames) { return frames * 1000000u / (uint64_t)a->info.rate; }
 
@@ -120,9 +129,10 @@ int audio_frame(audio *a, const uint8_t *frame, size_t len, uint64_t heard_us, d
     a->st.rate_in = rate;
     a->st.channels = channels;
     /* more than two channels: the front pair as it is (the server is asked for stereo) */
+    int gain = a->gain;
     for (int i = 0; i < n; i++) {
-        a->stereo[2 * i] = a->pcm[i * channels];
-        a->stereo[2 * i + 1] = a->pcm[i * channels + (channels > 1)];
+        a->stereo[2 * i] = (int16_t)(a->pcm[i * channels] * gain / 256);
+        a->stereo[2 * i + 1] = (int16_t)(a->pcm[i * channels + (channels > 1)] * gain / 256);
     }
     int reported = aout_delay_ms(a->out);
     a->st.delay_reported = reported >= 0;
@@ -157,6 +167,10 @@ int audio_frame(audio *a, const uint8_t *frame, size_t len, uint64_t heard_us, d
 }
 
 int audio_idle(audio *a) { return aout_poll(a->out); }
+
+void audio_state(audio *a, int playing, const char *title) { aout_state(a->out, playing, title); }
+
+int audio_key(audio *a) { return aout_key(a->out); }
 
 const audio_stats *audio_get_stats(audio *a) {
     aout_describe(a->out, a->st.link, sizeof a->st.link);

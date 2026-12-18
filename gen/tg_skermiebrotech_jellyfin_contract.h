@@ -27,6 +27,8 @@
 #define TG_JELLYFIN_BACKDROP_H 540
 #define TG_JELLYFIN_SPEAKER_FILE "speaker"
 #define TG_JELLYFIN_VIEW_FILE "view"
+#define TG_JELLYFIN_VOLUME_FILE "volume"
+#define TG_JELLYFIN_VOLUME_STEP 5
 #define TG_JELLYFIN_PAGE_ITEMS 100
 #define TG_JELLYFIN_SCAN_S 20
 #define TG_JELLYFIN_BT_MODULE "/system/lib/modules/sprdbt_tty.ko"

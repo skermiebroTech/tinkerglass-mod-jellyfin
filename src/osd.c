@@ -102,7 +102,9 @@ void osd_draw(tg_ui *ui, const osd_view *v, int visible) {
     int tw = tg_ui_text_width(ui, TG_FONT_STRONG, times);
     int right = OSD_X + OSD_W - pad;
     tg_ui_text(ui, TG_FONT_STRONG, right - tw, top + 2, times, v->seeking ? accent : text);
-    const char *state = v->seeking ? "Seek" : v->paused ? "Paused" : v->sound < 0 ? "No sound" : "";
+    char volume[24];
+    snprintf(volume, sizeof volume, "Volume %d %%", v->volume);
+    const char *state = v->volume >= 0 ? volume : v->seeking ? "Seek" : v->paused ? "Paused" : v->sound < 0 ? "No sound" : "";
     int sw = state[0] ? tg_ui_text_width(ui, TG_FONT_SMALL, state) + 28 : 0;
     if (state[0]) tg_ui_text(ui, TG_FONT_SMALL, right - tw - sw, top + 8, state, muted);
     int title_x = left + 64;
@@ -121,7 +123,7 @@ void osd_draw(tg_ui *ui, const osd_view *v, int visible) {
         if (fill > 0) tg_ui_rect(ui, tx, ty, fill < th ? th : fill, th, radius(6), accent);
         if (d) tg_ui_rect(ui, tx + (fill > tw2 - 24 ? tw2 - 24 : fill < 0 ? 0 : fill), ty - 6, 24, 24, radius(12), text);
     }
-    tg_ui_text(ui, TG_FONT_SMALL, tx, OSD_Y + 126, v->paused ? "OK  play     LEFT RIGHT  10 s, 30 s     UP DOWN  5 min     BACK  stop" : "OK  pause     LEFT RIGHT  10 s, 30 s     UP DOWN  5 min     BACK  stop", muted);
+    tg_ui_text(ui, TG_FONT_SMALL, tx, OSD_Y + 126, v->paused ? "OK  play     LEFT RIGHT  10 s, 30 s, then 5 min     UP DOWN  volume     BACK  stop" : "OK  pause     LEFT RIGHT  10 s, 30 s, then 5 min     UP DOWN  volume     BACK  stop", muted);
 }
 
 uint32_t osd_color(int role) { return g_pal.color[role]; }

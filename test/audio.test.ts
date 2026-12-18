@@ -88,3 +88,27 @@ test("the sink's own questions get an answer", { skip }, async () => {
   assert.equal(await answer("3401"), "answer= delay=-1 closed=0");
   assert.equal(await drive(["avdtp", "media", "258", "65536", "5"]), "80600102000100000000000105");
 });
+
+test("the media buttons: the answers of the AVRCP target", { skip }, async () => {
+  const rc = async (...steps: string[]) => (await drive(["avrcp", "Pilot", ...steps])).split("\n");
+  // a press gives the button, its release does not; both are accepted
+  assert.deepEqual(await rc("00110e00487c4400", "10110e00487cc400", "20110e00487c4600", "30110e00487c4b00", "40110e00487c4c00", "50110e00487c4500"), [
+    "02110e09487c4400 key=1", "12110e09487cc400 key=0", "22110e09487c4600 key=2", "32110e09487c4b00 key=4", "42110e09487c4c00 key=5", "52110e09487c4500 key=3"]);
+  // a button that is not known (volume up), a profile that is not here, a response, a fragment
+  assert.deepEqual(await rc("10110e00487c4100", "70111f00", "02110e09487c4400", "04110e00487c4400"), ["12110e08487c4100 key=0", "73111f key=0", "- key=0", "- key=0"]);
+  // the speaker asks what the target can tell, and for the play state: at once, and one time when it changes
+  assert.deepEqual(await rc("20110e01480000195810000001" + "03", "50110e03480000195831000005" + "0100000000", "playing", "paused", "40110e014800001958300000" + "00"), [
+    "22110e0c480000195810000004" + "03020102 key=0",
+    "52110e0f480000195831000002" + "0100 key=0",
+    "52110e0d480000195831000002" + "0101 key=0",
+    "- key=0",
+    "42110e0c480000195830000009" + "ffffffffffffffff02 key=0",
+  ]);
+  // the title, for all attributes or for the title; nothing for the artist alone
+  assert.deepEqual(await rc("60110e014800001958200000" + "09" + "0000000000000000" + "00", "60110e014800001958200000" + "0d" + "0000000000000000" + "0100000002"), [
+    "62110e0c48000019582000000e" + "0100000001006a0005" + "50696c6f74 key=0",
+    "62110e0c480000195820000001" + "00 key=0",
+  ]);
+  // a command that is not here (the volume of the target) is refused; the unit says that it is a panel
+  assert.deepEqual(await rc("80110e00480000195850000001" + "40", "90110e01ff30ffffffffff"), ["82110e0a480000195850000001" + "00 key=0", "92110e0cff30074800" + "1958 key=0"]);
+});

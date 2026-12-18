@@ -19,6 +19,7 @@ typedef struct {
     int seeking;                /* pos_s is where a seek will go */
     int sound;                  /* 1 on, 0 none, -1 lost */
     const png_image *poster;    /* the cover at the bar's left, or NULL */
+    int volume;                 /* percent, shown in place of the state; -1: not shown */
 } osd_view;
 
 /* The theme, from run_root's palette file. Call it before each osd_draw: a theme can change. */

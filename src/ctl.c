@@ -6,6 +6,10 @@ void ctl_init(ctl_state *c, long duration_s, int paused) {
     c->visible = c->paused = paused;
     c->target_s = -1;
     c->key_ms = 0;
+    c->run = 0;
+    c->volume = 100;
+    c->volume_step = 5;
+    c->volume_ms = 0;
 }
 
 static long clamp(const ctl_state *c, long s) {
@@ -23,6 +27,13 @@ int ctl_key(ctl_state *c, int key, long pos_s, int64_t now_ms, long *seek_s) {
         c->visible = 1;
         out |= CTL_DRAW;
     }
+    /* "Play" while the film plays is a pause: a speaker that does not ask for the play state
+     * sends the same button each time. "Pause" in a pause does nothing: headphones send it when
+     * they come off the ear. */
+    if (key == CTL_KEY_MEDIA_PAUSE && c->paused) return out;
+    if (key == CTL_KEY_MEDIA_PLAY || key == CTL_KEY_MEDIA_PAUSE) key = CTL_KEY_OK;
+    if (key == CTL_KEY_MEDIA_NEXT) key = CTL_KEY_RIGHT;
+    if (key == CTL_KEY_MEDIA_PREV) key = CTL_KEY_LEFT;
     switch (key) {
     case CTL_KEY_OK:
         if (c->target_s >= 0) {
@@ -37,10 +48,23 @@ int ctl_key(ctl_state *c, int key, long pos_s, int64_t now_ms, long *seek_s) {
             out |= c->paused ? CTL_PAUSE : CTL_PLAY;
         }
         return out | CTL_DRAW;
-    case CTL_KEY_LEFT: step = -CTL_STEP_BACK_S; break;
-    case CTL_KEY_RIGHT: step = CTL_STEP_ON_S; break;
-    case CTL_KEY_DOWN: step = -CTL_JUMP_S; break;
-    case CTL_KEY_UP: step = CTL_JUMP_S; break;
+    case CTL_KEY_LEFT:
+        c->run = c->target_s >= 0 && c->run < 0 ? c->run - 1 : -1;
+        step = c->run < -CTL_JUMP_AFTER ? -CTL_JUMP_S : -CTL_STEP_BACK_S;
+        break;
+    case CTL_KEY_RIGHT:
+        c->run = c->target_s >= 0 && c->run > 0 ? c->run + 1 : 1;
+        step = c->run > CTL_JUMP_AFTER ? CTL_JUMP_S : CTL_STEP_ON_S;
+        break;
+    case CTL_KEY_DOWN:
+    case CTL_KEY_UP: {
+        int v = c->volume + (key == CTL_KEY_UP ? c->volume_step : -c->volume_step);
+        v = v < 0 ? 0 : v > 100 ? 100 : v;
+        c->volume_ms = now_ms ? now_ms : 1;
+        if (v != c->volume) out |= CTL_VOLUME;
+        c->volume = v;
+        return out | CTL_DRAW;
+    }
     default: return out;
     }
     c->target_s = clamp(c, (c->target_s >= 0 ? c->target_s : pos_s) + step);
@@ -63,5 +87,7 @@ int ctl_tick(ctl_state *c, int64_t now_ms, long *seek_s) {
     }
     return out;
 }
+
+int ctl_volume_shown(const ctl_state *c, int64_t now_ms) { return c->volume_ms && now_ms - c->volume_ms < CTL_VOLUME_MS; }
 
 long ctl_shown(const ctl_state *c, long pos_s) { return c->target_s >= 0 ? c->target_s : pos_s; }
