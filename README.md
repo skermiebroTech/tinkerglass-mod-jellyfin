@@ -285,7 +285,9 @@ Measured on one pair of goggles with the tools in `bench/`.
 4. Library, controls, seek, Bluetooth pairing: written (see "Validation" for what ran on
    hardware). Open: search, subtitles and audio track choice, the next episode, pictures of the
    a control bar without the goggles' own indicators.
-5. To do: sound on a wired USB-C headphone adapter (needs an adapter with its own converter
+5. Known fault, seen on hardware: the film goes away for about 0.5 s when the control bar
+   comes on the screen.
+6. To do: sound on a wired USB-C headphone adapter (needs an adapter with its own converter
    for the test), protection of the OLED panels against burn-in (the bar, the load screen and
    a paused picture stay for a long time).
 
