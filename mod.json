@@ -10,6 +10,11 @@
   "version": "0.1.0",
   "summary": "Watch films and series from a Jellyfin server on the goggles (in development).",
   "description": "A Jellyfin client for the goggles, in development. The Jellyfin entry in the tinkerglass menu opens the library: the items that you did not finish, your libraries with their folders, and the Speaker page, which switches Bluetooth on, searches for headphones or a speaker and pairs with them. A film plays on the goggles' screen with the sound on the chosen speaker; the buttons pause it, move the position and stop it, and a bar shows the position. The library and the bar use the colours and shapes of the active theme. Sign in with Quick Connect: the mod's page shows a code that you enter in another Jellyfin client. The mod uses plain HTTP on the local network, with no encryption. Switch Network on (Join) first; the mod does not start the link.",
+  "images": [
+    "docs/screenshots/video1.png",
+    "docs/screenshots/loading.png",
+    "docs/screenshots/video2.png"
+  ],
   "authors": [
     {
       "name": "Skermiebro Tech Tips",
